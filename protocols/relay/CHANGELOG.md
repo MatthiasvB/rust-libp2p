@@ -15,6 +15,9 @@
 - Stop renewing a reservation after its relay listener was removed.
   A renewal already in flight when the listener closes is left to complete and then dropped.
   See [PR XXXX](https://github.com/libp2p/rust-libp2p/pull/XXXX).
+- Keep the external address of a relay reservation in step with its listeners.
+  Replacing a reservation on the same connection no longer leaves the address unexpirable, and a listener removed before its reservation request was sent no longer reserves or confirms anything.
+  See [PR XXXX](https://github.com/libp2p/rust-libp2p/pull/XXXX).
 
 <!-- Update to libp2p-swarm v0.49.0 -->
 
