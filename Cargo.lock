@@ -2973,6 +2973,7 @@ version = "0.45.1"
 dependencies = [
  "futures",
  "hickory-resolver",
+ "libc",
  "libp2p-core",
  "libp2p-identity",
  "parking_lot",

@@ -96,6 +96,34 @@ impl<T: AuthenticatedMultiplexedTransport>
             .with_dns_config(cfg, opts)
     }
 }
+#[cfg(all(not(target_arch = "wasm32"), feature = "tokio", feature = "dns"))]
+impl<T: AuthenticatedMultiplexedTransport>
+    SwarmBuilder<super::provider::Tokio, OtherTransportPhase<T>>
+{
+    /// See [`SwarmBuilder::with_system_dns`].
+    pub fn with_system_dns(
+        self,
+    ) -> SwarmBuilder<super::provider::Tokio, WebsocketPhase<impl AuthenticatedMultiplexedTransport>>
+    {
+        self.without_any_other_transports().with_system_dns()
+    }
+}
+#[cfg(all(not(target_arch = "wasm32"), feature = "dns"))]
+impl<Provider, T: AuthenticatedMultiplexedTransport>
+    SwarmBuilder<Provider, OtherTransportPhase<T>>
+{
+    /// See [`SwarmBuilder::with_dns_resolver`].
+    pub fn with_dns_resolver<R>(
+        self,
+        resolver: R,
+    ) -> SwarmBuilder<Provider, WebsocketPhase<impl AuthenticatedMultiplexedTransport>>
+    where
+        R: libp2p_dns::Resolver + Clone + Send + Sync + Unpin + 'static,
+    {
+        self.without_any_other_transports()
+            .with_dns_resolver(resolver)
+    }
+}
 #[cfg(feature = "relay")]
 impl<T: AuthenticatedMultiplexedTransport, Provider>
     SwarmBuilder<Provider, OtherTransportPhase<T>>

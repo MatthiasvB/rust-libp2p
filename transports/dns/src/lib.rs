@@ -34,9 +34,13 @@
 //! `tokio-dns-over-https-rustls` features.
 //! For more information about these features, please refer to the documentation
 //! of [hickory-resolver].
-//! Alternative runtimes or resolvers can be used though a manual implementation of [`Resolver`].
+//! Alternative runtimes or resolvers can be used through an implementation of [`Resolver`],
+//! passed to [`Transport::new`].
 //!
-//! On Unix systems, if no custom configuration is given, [hickory-resolver]
+//! [`tokio::SystemResolver`] follows the system's DNS configuration as it changes, and
+//! never fails to build. Use it with [`Transport::new`].
+//!
+//! On Unix systems, if no custom configuration is given, [`tokio::Transport::system`]
 //! will try to parse the `/etc/resolv.conf` file. This approach comes with a
 //! few caveats to be aware of:
 //!   1) This fails (panics even!) if `/etc/resolv.conf` does not exist. This is the case on all
@@ -47,7 +51,7 @@
 //!      there's a lot of complexity hidden behind the system APIs.
 //!
 //! If the implementation requires different characteristics, one should
-//! consider providing their own implementation of [`Transport`] or use
+//! consider providing their own implementation of [`Resolver`] or use
 //! platform specific APIs to extract the host's DNS configuration (if possible)
 //! and provide a custom [`ResolverConfig`].
 //!
@@ -55,12 +59,20 @@
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+#[cfg(all(feature = "tokio", any(target_os = "android", test)))]
+mod android;
+#[cfg(all(feature = "tokio", target_vendor = "apple"))]
+mod apple;
+#[cfg(any(test, all(feature = "tokio", not(target_os = "android"))))]
+mod reloading;
+#[cfg(feature = "tokio")]
+mod system;
+
 #[cfg(feature = "tokio")]
 pub mod tokio {
-    use std::sync::Arc;
-
     use hickory_resolver::{TokioResolver, net::runtime::TokioRuntimeProvider, system_conf};
-    use parking_lot::Mutex;
+
+    pub use crate::system::SystemResolver;
 
     /// A `Transport` wrapper for performing DNS lookups when dialing `Multiaddr`esses
     /// using `tokio` for all async I/O.
@@ -81,13 +93,11 @@ pub mod tokio {
             cfg: hickory_resolver::config::ResolverConfig,
             opts: hickory_resolver::config::ResolverOpts,
         ) -> Transport<T> {
-            Transport {
-                inner: Arc::new(Mutex::new(inner)),
-                resolver: TokioResolver::builder_with_config(cfg, TokioRuntimeProvider::default())
-                    .with_options(opts)
-                    .build()
-                    .expect("valid resolver config should build"),
-            }
+            let resolver = TokioResolver::builder_with_config(cfg, TokioRuntimeProvider::default())
+                .with_options(opts)
+                .build()
+                .expect("valid resolver config should build");
+            Transport::new(inner, resolver)
         }
     }
 }
@@ -105,8 +115,6 @@ use std::{
 use futures::{future::BoxFuture, prelude::*};
 use hickory_resolver::{
     ConnectionProvider,
-    lookup::Lookup,
-    lookup_ip::LookupIp,
     net::NoRecords,
     proto::{
         op::{Query, ResponseCode},
@@ -115,6 +123,8 @@ use hickory_resolver::{
 };
 pub use hickory_resolver::{
     config::{ResolverConfig, ResolverOpts},
+    lookup::Lookup,
+    lookup_ip::LookupIp,
     net::NetError as ResolveError,
 };
 use libp2p_core::{
@@ -143,13 +153,26 @@ const MAX_DNS_LOOKUPS: usize = 32;
 const MAX_TXT_RECORDS: usize = 16;
 
 /// A [`Transport`] for performing DNS lookups when dialing `Multiaddr`esses.
-/// You shouldn't need to use this type directly. Use [`tokio::Transport`] instead.
+///
+/// Use [`tokio::Transport`] for a resolver based on [`hickory_resolver::TokioResolver`],
+/// or [`Transport::new`] to provide a custom [`Resolver`].
 #[derive(Debug)]
 pub struct Transport<T, R> {
     /// The underlying transport.
     inner: Arc<Mutex<T>>,
     /// The DNS resolver used when dialing addresses with DNS components.
     resolver: R,
+}
+
+impl<T, R> Transport<T, R> {
+    /// Creates a [`Transport`] that resolves DNS components of dialed
+    /// addresses with the given [`Resolver`].
+    pub fn new(inner: T, resolver: R) -> Self {
+        Transport {
+            inner: Arc::new(Mutex::new(inner)),
+            resolver,
+        }
+    }
 }
 
 impl<T, R> libp2p_core::Transport for Transport<T, R>
@@ -566,20 +589,31 @@ fn invalid_data(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::E
     io::Error::new(io::ErrorKind::InvalidData, e)
 }
 
-#[doc(hidden)]
+/// The DNS lookups a [`Transport`] performs when dialing.
+///
+/// Implemented for [`hickory_resolver::Resolver`]. Custom implementations
+/// can be passed to [`Transport::new`], e.g. to wrap a resolver whose
+/// configuration changes at runtime.
+///
+/// A successful lookup is expected to contain at least one record of the
+/// requested type. Report the absence of records as an error instead.
 pub trait Resolver {
+    /// Looks up the IPv4 and IPv6 addresses of `name`, for `/dns` components.
     fn lookup_ip(
         &self,
         name: String,
     ) -> impl Future<Output = Result<LookupIp, ResolveError>> + Send;
+    /// Looks up the `A` records of `name`, for `/dns4` components.
     fn ipv4_lookup(
         &self,
         name: String,
     ) -> impl Future<Output = Result<Lookup, ResolveError>> + Send;
+    /// Looks up the `AAAA` records of `name`, for `/dns6` components.
     fn ipv6_lookup(
         &self,
         name: String,
     ) -> impl Future<Output = Result<Lookup, ResolveError>> + Send;
+    /// Looks up the `TXT` records of `name`, for `/dnsaddr` components.
     fn txt_lookup(&self, name: String)
     -> impl Future<Output = Result<Lookup, ResolveError>> + Send;
 }
@@ -608,7 +642,13 @@ where
 #[cfg(all(test, feature = "tokio"))]
 mod tests {
     use futures::future::BoxFuture;
-    use hickory_resolver::config::QUAD9;
+    use hickory_resolver::{
+        config::QUAD9,
+        proto::{
+            op::Query,
+            rr::{Name, rdata::TXT},
+        },
+    };
     use libp2p_core::{
         Endpoint, Transport,
         multiaddr::{Multiaddr, Protocol},
@@ -624,13 +664,26 @@ mod tests {
     ) {
         let config = ResolverConfig::udp_and_tcp(&QUAD9);
         let opts = ResolverOpts::default();
-        let transport = tokio::Transport::custom(transport, config, opts);
-        let rt = ::tokio::runtime::Builder::new_current_thread()
+        block_on(test_fn(tokio::Transport::custom(transport, config, opts)));
+    }
+
+    fn test_system<T, F: Future<Output = ()>>(
+        transport: T,
+        test_fn: impl FnOnce(super::Transport<T, tokio::SystemResolver>) -> F,
+    ) {
+        block_on(test_fn(super::Transport::new(
+            transport,
+            tokio::SystemResolver::new(),
+        )));
+    }
+
+    fn block_on<F: Future>(future: F) -> F::Output {
+        ::tokio::runtime::Builder::new_current_thread()
             .enable_io()
             .enable_time()
             .build()
-            .unwrap();
-        rt.block_on(test_fn(transport));
+            .unwrap()
+            .block_on(future)
     }
 
     #[test]
@@ -775,6 +828,7 @@ mod tests {
         }
 
         test_tokio(CustomTransport, run);
+        test_system(CustomTransport, run);
     }
 
     #[test]
@@ -923,5 +977,111 @@ mod tests {
                 Ok(_) => panic!("{addr}: dial unexpectedly succeeded"),
             }
         }
+    }
+
+    #[test]
+    fn custom_resolver() {
+        #[derive(Clone)]
+        struct StubResolver;
+
+        impl StubResolver {
+            fn lookup(name: &str, rdata: RData) -> Lookup {
+                let query = Query::query(Name::from_ascii(name).unwrap(), rdata.record_type());
+                Lookup::from_rdata(query, rdata)
+            }
+        }
+
+        impl Resolver for StubResolver {
+            async fn lookup_ip(&self, name: String) -> Result<LookupIp, ResolveError> {
+                self.ipv4_lookup(name).await.map(LookupIp::from)
+            }
+
+            async fn ipv4_lookup(&self, name: String) -> Result<Lookup, ResolveError> {
+                match name.as_str() {
+                    "example.com" => Ok(Self::lookup(
+                        &name,
+                        RData::A(Ipv4Addr::new(192, 0, 2, 1).into()),
+                    )),
+                    _ => Err(ResolveError::Message("no A record")),
+                }
+            }
+
+            async fn ipv6_lookup(&self, _: String) -> Result<Lookup, ResolveError> {
+                Err(ResolveError::Message("no AAAA record"))
+            }
+
+            async fn txt_lookup(&self, name: String) -> Result<Lookup, ResolveError> {
+                match name.as_str() {
+                    "_dnsaddr.example.com" => Ok(Self::lookup(
+                        &name,
+                        RData::TXT(TXT::new(vec!["dnsaddr=/dns4/example.com/tcp/4001".into()])),
+                    )),
+                    _ => Err(ResolveError::Message("no TXT record")),
+                }
+            }
+        }
+
+        #[derive(Clone, Default)]
+        struct RecordingTransport {
+            dialed: Arc<Mutex<Vec<Multiaddr>>>,
+        }
+
+        impl Transport for RecordingTransport {
+            type Output = ();
+            type Error = std::io::Error;
+            type ListenerUpgrade = BoxFuture<'static, Result<Self::Output, Self::Error>>;
+            type Dial = BoxFuture<'static, Result<Self::Output, Self::Error>>;
+
+            fn listen_on(
+                &mut self,
+                _: ListenerId,
+                _: Multiaddr,
+            ) -> Result<(), TransportError<Self::Error>> {
+                unreachable!()
+            }
+
+            fn remove_listener(&mut self, _: ListenerId) -> bool {
+                false
+            }
+
+            fn dial(
+                &mut self,
+                addr: Multiaddr,
+                _: DialOpts,
+            ) -> Result<Self::Dial, TransportError<Self::Error>> {
+                self.dialed.lock().push(addr);
+                Ok(Box::pin(future::ready(Ok(()))))
+            }
+
+            fn poll(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+            ) -> Poll<TransportEvent<Self::ListenerUpgrade, Self::Error>> {
+                unreachable!()
+            }
+        }
+
+        let inner = RecordingTransport::default();
+        let dialed = inner.dialed.clone();
+        let mut transport = super::Transport::new(inner, StubResolver);
+        let dial_opts = DialOpts {
+            role: Endpoint::Dialer,
+            port_use: PortUse::Reuse,
+        };
+        let mut dial = |addr: &str| {
+            let dial = transport.dial(addr.parse().unwrap(), dial_opts).unwrap();
+            futures::executor::block_on(dial)
+        };
+        let resolved: Multiaddr = "/ip4/192.0.2.1/tcp/4001".parse().unwrap();
+
+        dial("/dns4/example.com/tcp/4001").unwrap();
+        dial("/dns/example.com/tcp/4001").unwrap();
+        dial("/dnsaddr/example.com").unwrap();
+        assert!(dial("/dns4/unknown.example/tcp/4001").is_err());
+
+        assert_eq!(
+            *dialed.lock(),
+            vec![resolved.clone(), resolved.clone(), resolved]
+        );
     }
 }

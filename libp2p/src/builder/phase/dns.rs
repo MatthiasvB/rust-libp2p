@@ -46,6 +46,41 @@ impl<T: AuthenticatedMultiplexedTransport> SwarmBuilder<super::provider::Tokio, 
     }
 }
 
+#[cfg(all(not(target_arch = "wasm32"), feature = "tokio", feature = "dns"))]
+impl<T: AuthenticatedMultiplexedTransport> SwarmBuilder<super::provider::Tokio, DnsPhase<T>> {
+    /// Resolves DNS components of dialed addresses with a [`libp2p_dns::tokio::SystemResolver`],
+    /// which follows the system's DNS configuration as it changes.
+    ///
+    /// Unlike [`SwarmBuilder::with_dns`], this cannot fail. Without a DNS configuration,
+    /// lookups fail until one appears.
+    pub fn with_system_dns(
+        self,
+    ) -> SwarmBuilder<super::provider::Tokio, WebsocketPhase<impl AuthenticatedMultiplexedTransport>>
+    {
+        self.with_dns_resolver(libp2p_dns::tokio::SystemResolver::new())
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "dns"))]
+impl<Provider, T: AuthenticatedMultiplexedTransport> SwarmBuilder<Provider, DnsPhase<T>> {
+    /// Resolves DNS components of dialed addresses with a custom [`libp2p_dns::Resolver`].
+    pub fn with_dns_resolver<R>(
+        self,
+        resolver: R,
+    ) -> SwarmBuilder<Provider, WebsocketPhase<impl AuthenticatedMultiplexedTransport>>
+    where
+        R: libp2p_dns::Resolver + Clone + Send + Sync + Unpin + 'static,
+    {
+        SwarmBuilder {
+            keypair: self.keypair,
+            phantom: PhantomData,
+            phase: WebsocketPhase {
+                transport: libp2p_dns::Transport::new(self.phase.transport, resolver),
+            },
+        }
+    }
+}
+
 impl<Provider, T> SwarmBuilder<Provider, DnsPhase<T>> {
     pub(crate) fn without_dns(self) -> SwarmBuilder<Provider, WebsocketPhase<T>> {
         SwarmBuilder {

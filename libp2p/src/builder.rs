@@ -339,6 +339,127 @@ mod tests {
             .build();
     }
 
+    #[cfg(feature = "dns")]
+    #[derive(Clone)]
+    struct NoRecordsResolver;
+
+    #[cfg(feature = "dns")]
+    impl libp2p_dns::Resolver for NoRecordsResolver {
+        async fn lookup_ip(
+            &self,
+            _: String,
+        ) -> Result<libp2p_dns::LookupIp, libp2p_dns::ResolveError> {
+            Err(libp2p_dns::ResolveError::Message("no records"))
+        }
+
+        async fn ipv4_lookup(
+            &self,
+            _: String,
+        ) -> Result<libp2p_dns::Lookup, libp2p_dns::ResolveError> {
+            Err(libp2p_dns::ResolveError::Message("no records"))
+        }
+
+        async fn ipv6_lookup(
+            &self,
+            _: String,
+        ) -> Result<libp2p_dns::Lookup, libp2p_dns::ResolveError> {
+            Err(libp2p_dns::ResolveError::Message("no records"))
+        }
+
+        async fn txt_lookup(
+            &self,
+            _: String,
+        ) -> Result<libp2p_dns::Lookup, libp2p_dns::ResolveError> {
+            Err(libp2p_dns::ResolveError::Message("no records"))
+        }
+    }
+
+    #[tokio::test]
+    #[cfg(all(
+        feature = "tokio",
+        feature = "tcp",
+        feature = "tls",
+        feature = "noise",
+        feature = "yamux",
+        feature = "dns"
+    ))]
+    async fn tcp_system_dns() {
+        SwarmBuilder::with_new_identity()
+            .with_tokio()
+            .with_tcp(
+                Default::default(),
+                (libp2p_tls::Config::new, libp2p_noise::Config::new),
+                libp2p_yamux::Config::default,
+            )
+            .unwrap()
+            .with_system_dns()
+            .with_behaviour(|_| libp2p_swarm::dummy::Behaviour)
+            .unwrap()
+            .build();
+    }
+
+    #[tokio::test]
+    #[cfg(all(feature = "tokio", feature = "quic", feature = "dns"))]
+    async fn quic_system_dns() {
+        SwarmBuilder::with_new_identity()
+            .with_tokio()
+            .with_quic()
+            .with_system_dns()
+            .with_behaviour(|_| libp2p_swarm::dummy::Behaviour)
+            .unwrap()
+            .build();
+    }
+
+    #[tokio::test]
+    #[cfg(all(
+        feature = "tokio",
+        feature = "tcp",
+        feature = "tls",
+        feature = "noise",
+        feature = "yamux",
+        feature = "dns"
+    ))]
+    async fn tcp_dns_resolver() {
+        SwarmBuilder::with_new_identity()
+            .with_tokio()
+            .with_tcp(
+                Default::default(),
+                (libp2p_tls::Config::new, libp2p_noise::Config::new),
+                libp2p_yamux::Config::default,
+            )
+            .unwrap()
+            .with_dns_resolver(NoRecordsResolver)
+            .with_behaviour(|_| libp2p_swarm::dummy::Behaviour)
+            .unwrap()
+            .build();
+    }
+
+    #[tokio::test]
+    #[cfg(all(
+        feature = "tokio",
+        feature = "tcp",
+        feature = "tls",
+        feature = "noise",
+        feature = "yamux",
+        feature = "quic",
+        feature = "dns"
+    ))]
+    async fn tcp_quic_dns_resolver() {
+        SwarmBuilder::with_new_identity()
+            .with_tokio()
+            .with_tcp(
+                Default::default(),
+                (libp2p_tls::Config::new, libp2p_noise::Config::new),
+                libp2p_yamux::Config::default,
+            )
+            .unwrap()
+            .with_quic()
+            .with_dns_resolver(NoRecordsResolver)
+            .with_behaviour(|_| libp2p_swarm::dummy::Behaviour)
+            .unwrap()
+            .build();
+    }
+
     /// Showcases how to provide custom transports unknown to the libp2p crate, e.g. WebRTC.
     #[test]
     #[cfg(feature = "tokio")]

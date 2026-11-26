@@ -14,6 +14,11 @@
 
 ## 0.57.0
 
+- Add `SwarmBuilder::with_dns_resolver` to use a custom `libp2p_dns::Resolver`.
+  See [PR XXXX](https://github.com/libp2p/rust-libp2p/pull/XXXX).
+- Add `SwarmBuilder::with_system_dns`, an infallible alternative to `with_dns` that follows
+  changes of the system's DNS configuration.
+  See [PR XXXX](https://github.com/libp2p/rust-libp2p/pull/XXXX).
 - Remove `wasm-bindgen` feature and make `wasm` support implicit.
   See [PR 6102](https://github.com/libp2p/rust-libp2p/pull/6102)
 - Raise MSRV to 1.88.0.

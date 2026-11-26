@@ -7,6 +7,16 @@
 
 ## 0.45.0
 
+- Make the `Resolver` trait public and add `Transport::new` to build the transport around any `Resolver`.
+  Re-export `Lookup` and `LookupIp`, which appear in the trait's signatures.
+  See [PR XXXX](https://github.com/libp2p/rust-libp2p/pull/XXXX).
+
+- Add `tokio::SystemResolver`, which follows the system's DNS configuration as it changes and never fails to build.
+  It reads the configuration on every lookup and rebuilds its resolver when the configuration changes.
+  On Android it resolves through the system resolver (`android_res_nquery`, Android 10 and later).
+  On Apple platforms it reads the DNS servers through libresolv, which also works on iOS.
+  See [PR XXXX](https://github.com/libp2p/rust-libp2p/pull/XXXX).
+
 - Update `hickory` dependencies to `v0.26`.
   See [PR 6423](https://github.com/libp2p/rust-libp2p/pull/6423)
   `ResolveError` now aliases hickory's `NetError`,
