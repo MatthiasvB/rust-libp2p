@@ -12,6 +12,10 @@
   instead of keeping it pending until the connection closes.
   See [PR 6647](https://github.com/libp2p/rust-libp2p/pull/6647).
 
+- Stop renewing a reservation after its relay listener was removed.
+  A renewal already in flight when the listener closes is left to complete and then dropped.
+  See [PR XXXX](https://github.com/libp2p/rust-libp2p/pull/XXXX).
+
 <!-- Update to libp2p-swarm v0.49.0 -->
 
 ## 0.22.0

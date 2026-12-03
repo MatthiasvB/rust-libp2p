@@ -297,14 +297,21 @@ impl NetworkBehaviour for Behaviour {
 
         let event = match handler_event {
             handler::Event::ReservationReqAccepted { renewal, limit } => {
-                // The entry is gone if the listener was closed while the request was in flight.
-                if let Some((addr, status)) = self.reservation_addresses.get_mut(&connection)
-                    && !renewal
-                    && *status == ReservationStatus::Pending
-                {
-                    *status = ReservationStatus::Confirmed;
-                    self.queued_actions
-                        .push_back(ToSwarm::ExternalAddrConfirmed(addr.clone()));
+                match self.reservation_addresses.get_mut(&connection) {
+                    Some((addr, status)) => {
+                        if !renewal && *status == ReservationStatus::Pending {
+                            *status = ReservationStatus::Confirmed;
+                            self.queued_actions
+                                .push_back(ToSwarm::ExternalAddrConfirmed(addr.clone()));
+                        }
+                    }
+                    // The listener was removed while the request was in flight.
+                    None => tracing::debug!(
+                        relay=%event_source,
+                        %connection,
+                        renewal,
+                        "Relay accepted a reservation that no listener uses anymore"
+                    ),
                 }
 
                 Event::ReservationReqAccepted {
