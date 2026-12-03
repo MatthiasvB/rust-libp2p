@@ -34,14 +34,10 @@ use libp2p_plaintext as plaintext;
 use libp2p_relay as relay;
 use libp2p_swarm::{Config, ConnectionId, NetworkBehaviour, Swarm, SwarmEvent};
 use libp2p_swarm_test::SwarmExt as _;
-use tracing_subscriber::EnvFilter;
 
 #[tokio::test]
+#[tracing_test::traced_test]
 async fn connect() {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env())
-        .try_init();
-
     let mut relay = build_relay();
     let mut dst = build_client(dcutr::Config::default());
     let mut src = build_client(dcutr::Config::default());
@@ -106,11 +102,8 @@ async fn connect() {
 }
 
 #[tokio::test]
+#[tracing_test::traced_test]
 async fn failed_bursts_produce_one_error_per_side() {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env())
-        .try_init();
-
     let config = dcutr::Config::default()
         .with_hole_punch_burst_count(5)
         .with_hole_punch_burst_interval(Duration::from_millis(5));

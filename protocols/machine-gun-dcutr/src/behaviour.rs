@@ -552,9 +552,7 @@ impl NetworkBehaviour for Behaviour {
     ) {
         let handler_event = match handler_event {
             Either::Left(handler_event) => handler_event,
-            // TODO: remove when Rust 1.82 is MSRV
-            #[allow(unreachable_patterns)]
-            Either::Right(never) => libp2p_core::util::unreachable(never),
+            Either::Right(never) => match never {},
         };
 
         match handler_event {
